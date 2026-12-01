@@ -51,6 +51,76 @@ try {
   process.exitCode = 1;
 }
 
+// ---- output verification (fix-up, 2026-12-02): the kit starter copies files and writes the dossier but never
+// checks the hand-in actually landed. After a successful dossier write, assert every output the entry promises
+// is really in /output — game/index.html, each screenshot copied from screenshots/, and dossier.json — and fail
+// loudly (exit 1, naming the missing file) instead of silently shipping an incomplete /output. Then log a short
+// build summary (file count + total bytes) to stderr so a run's hand-in is visible at a glance. ----
+
+if (process.exitCode === undefined) {
+  const missing = verifyOutputs(out, join(here, 'screenshots'));
+  if (missing.length > 0) {
+    console.error(`main.ts: output incomplete: ${missing.length === 1 ? '1 expected file is' : `${missing.length} expected files are`} missing from ${out}:`);
+    for (const path of missing) console.error(`  missing: ${path}`);
+    process.exitCode = 1;
+  } else {
+    console.error(buildSummary(out));
+  }
+}
+
+/**
+ * The outputs the entry must hand in, checked against what is really in `out`: game/index.html (non-empty), every
+ * screenshot the repository's screenshots/ holds (the first by name is the cover), and dossier.json (non-empty).
+ * Returns the relative paths of any expected output that is missing or empty.
+ */
+function verifyOutputs(out: string, shotsSource: string): string[] {
+  const missing: string[] = [];
+  const expectFile = (rel: string) => {
+    const path = join(out, rel);
+    let size = -1;
+    try {
+      const st = lstatSync(path);
+      if (st.isFile()) size = st.size;
+    } catch {
+      // Missing: recorded below.
+    }
+    if (size <= 0) missing.push(rel);
+  };
+  expectFile('game/index.html');
+  let shots: string[] = [];
+  try {
+    shots = readdirSync(shotsSource, { withFileTypes: true })
+      .filter((e) => e.isFile() && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    missing.push('screenshots/ (cannot be read)');
+  }
+  if (shots.length < 3) missing.push(`screenshots/ holds only ${shots.length} image(s) (3 to 4 expected)`);
+  for (const name of shots) expectFile(`screenshots/${name}`);
+  expectFile('dossier.json');
+  return missing;
+}
+
+/** A one-line summary of what was handed in: the count of files under `out` and their total bytes. */
+function buildSummary(out: string): string {
+  let files = 0;
+  let bytes = 0;
+  const stack = [out];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) stack.push(path);
+      else if (e.isFile()) {
+        files++;
+        bytes += lstatSync(path).size;
+      }
+    }
+  }
+  return `main.ts: handed in ${files} files (${bytes.toLocaleString('en-US')} bytes) to ${out}`;
+}
+
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
 
 /**
